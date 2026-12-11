@@ -1364,6 +1364,8 @@ select Id, Name, userName, lastloginDate, createdDate, isActive from User where 
 select Id, Name, (select id, FirstName, LastName from Contacts limit 2) from Account limit 10
 select Id, FirstName, LastName, (select Id from Tasks), account.owner.Name from Contact limit 2
 
+system.debug('Hello world');
+
 --New accounts Y2Y
 Select count(Id) Accounts, Calendar_Year(CreatedDate) Yearly from Account where CreatedDate = last_n_days:1500 group by Calendar_Year(CreatedDate) order by Calendar_Year(CreatedDate)
 
@@ -1468,17 +1470,17 @@ Use this tool to visualise the json, for example this one:
             <legend style="padding:0 4px; font-size:0.75rem;">Tools</legend>
             <div style="display:flex; flex-direction:row; column-gap:4pt; align-items:flex-start;">
             <div style="display:flex; flex-direction:column; row-gap:1pt;">
+                <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('/apex/AddPermissionSetToPublicGroup');">Permission Set Management</button>
+                <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('/apex/NetworkTraffic');">Network Traffic</button>
+                <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('/apex/BatchTraffic');">Batch Traffic</button>
+                <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('/apex/CongaTraffic');">Conga Traffic</button>
+                <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('https://github.com/MaciejSzymczak/Sniper-for-Salesforce');">Sniper</button>
+            </div>
+            <div style="display:flex; flex-direction:column; row-gap:1pt;">
                 <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('/apex/CPQBundleExplorer');">CPQ Bundle Explorer</button>
                 <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('/apex/CPQProductsAndPricebooks');">CPQ Products and Pricebooks</button>
                 <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('/apex/CPQNotActiveUsers');">CPQ Not Active Users</button>
                 <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('/apex/CongaNotActiveUsers');">Conga Not Active Users</button>
-            </div>
-            <div style="display:flex; flex-direction:column; row-gap:1pt;">
-                <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('/apex/NetworkTraffic');">Network Traffic</button>
-                <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('/apex/BatchTraffic');">Batch Traffic</button>
-                <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('/apex/CongaTraffic');">Conga Traffic</button>
-                <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('/apex/AddPermissionSetToPublicGroup');">Permission Set Management</button>
-                <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('https://github.com/MaciejSzymczak/Sniper-for-Salesforce');">Sniper</button>
             </div>
             </div>
         </fieldset>
@@ -1503,9 +1505,9 @@ Use this tool to visualise the json, for example this one:
         <div style="height:3px; width:48px; background:#1589ee; border-radius:2px; margin:8px 0 18px;"></div>
         <ul class="qgList">
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Syntax select * from</span></li>
-            <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Auto converts 001xxxxxxxxxxxxxx into select * from Account where Id='001xxxxxxxxxxxxx'</span></li>
+            <li class="qgItem"><span class="qgBullet">&#10003;</span><span>SOQL syntax highlighting</span></li>
+            <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Simply enter a Record ID and SOQL Explorer will generate the query for you, e.g. 001xxxxxxxxxxxxxx becomes select * from Account where Id='001xxxxxxxxxxxxxx'</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Run and manage multiple SOQL queries in a single window (select your query and click Run)</span></li>
-            <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Simply enter a Record ID and SOQL Explorer will generate the query for you</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Support for nested queries with both hierarchical and flat views</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Library of ready-to-use SOQL examples</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Tooling API</span></li>
@@ -1513,10 +1515,11 @@ Use this tool to visualise the json, for example this one:
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Rapid report creation for ad hoc business analysis</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Edit and delete records. Permissions granted to user are respected</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Transpose query results for an easy single-record view</span></li>
-            <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Flat view: select cells or whole columns like in Excel and copy them with Ctrl+C</span></li>
+            <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Flat view/Column Selection: select cells or whole columns like in Excel and copy them with Ctrl+C</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>View and export results as Table, Excel, CSV, or JSON</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Object Explorer for browsing Salesforce metadata</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>JSON formatting and visualization</span></li>
+            <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Tools section: Permission Set Management, Network/Batch/Conga Traffic monitors, CPQ Bundle Explorer, CPQ Products and Pricebooks, CPQ/Conga Not Active Users, Sniper</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Light and safe &ndash; no third-party cloud services, just a single Visualforce page with no external libraries and WITHOUT apex controller</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Completely free</span></li>
         </ul>
