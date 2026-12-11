@@ -1478,6 +1478,7 @@ Use this tool to visualise the json, for example this one:
                 <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('/apex/BatchTraffic');">Batch Traffic</button>
                 <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('/apex/CongaTraffic');">Conga Traffic</button>
                 <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('/apex/AddPermissionSetToPublicGroup');">Permission Set Management</button>
+                <button class="slds-button slds-button_neutral" onclick="javascript:openInNewTab('https://github.com/MaciejSzymczak/Sniper-for-Salesforce');">Sniper</button>
             </div>
             </div>
         </fieldset>
@@ -1490,7 +1491,8 @@ Use this tool to visualise the json, for example this one:
         <h2 style="margin:0 0 8px;">SOQL Explorer</h2>
         <p style="margin:0 0 16px;">Powerful SOQL query editor and explorer</p>
         <p style="margin:0;">Version 2026.11</p>
-        <p style="margin:0 0 16px;">&copy; 2026 Maciej Szymczak</p>
+        <p style="margin:0 0 8px;">&copy; 2026 Maciej Szymczak</p>
+        <p style="margin:0 0 16px;"><a href="https://github.com/MaciejSzymczak/Salesforce-Copy-Paste-Tool" target="_blank" rel="noopener">Product home page</a></p>
         <button class="slds-button slds-button_brand" onclick="javascript:hideAboutDialog();">Close</button>
     </div>
 </div>
@@ -1500,7 +1502,8 @@ Use this tool to visualise the json, for example this one:
         <h2 style="margin:0 0 6px; font-size:1.4rem;">What SOQL Explorer offers</h2>
         <div style="height:3px; width:48px; background:#1589ee; border-radius:2px; margin:8px 0 18px;"></div>
         <ul class="qgList">
-            <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Support for SELECT * FROM syntax</span></li>
+            <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Syntax select * from</span></li>
+            <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Auto converts 001xxxxxxxxxxxxxx into select * from Account where Id='001xxxxxxxxxxxxx'</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Run and manage multiple SOQL queries in a single window (select your query and click Run)</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Simply enter a Record ID and SOQL Explorer will generate the query for you</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Support for nested queries with both hierarchical and flat views</span></li>
