@@ -222,6 +222,39 @@
             return result;
         }
 
+        //drop the "boring" columns: those holding the same value in every record (all blank, or all e.g. "xyz");
+        //Id and type are always kept (inline editing needs them), and nothing is dropped for fewer than 2 records
+        //because then every column would trivially be "the same"; the records are copied, not changed
+        function removeBoringColumns(records) {
+            if (!Array.isArray(records) || records.length < 2 || typeof(records[0]) != 'object') return records;
+            var alwaysKeep = { 'Id': true, 'type': true };
+            var normalize = function(value) {
+                if (value === null || value === undefined || value === '') return '';
+                return (typeof value == 'object') ? JSON.stringify(value) : String(value);
+            };
+            var allKeys = {};
+            for (var i = 0; i < records.length; i++) {
+                for (var key in records[i]) allKeys[key] = true;
+            }
+            var interesting = {};
+            for (var key2 in allKeys) {
+                if (alwaysKeep[key2]) { interesting[key2] = true; continue; }
+                var first = normalize(records[0][key2]);
+                for (var j = 1; j < records.length; j++) {
+                    if (normalize(records[j][key2]) !== first) { interesting[key2] = true; break; }
+                }
+            }
+            var result = [];
+            for (var r = 0; r < records.length; r++) {
+                var row = {};
+                for (var k in records[r]) {
+                    if (interesting[k]) row[k] = records[r][k];
+                }
+                result.push(row);
+            }
+            return result;
+        }
+
         //swap rows and columns: one row per field, one column per record
         function transposeRecordset(records) {
             if (!records || records.length == 0) return records;
@@ -625,7 +658,7 @@
         }
 
         function generateURL(textareaId) {
-                var URL = '/apex/SOQLExplorer?header=Report&q='+encodeURIComponent(GetSelection(textareaId))+'&flatView='+(document.getElementById('flatView').checked?'true':'false')+'&showNulls='+(document.getElementById('showNulls').checked?'true':'false');
+                var URL = '/apex/SOQLExplorer?header=Report&q='+encodeURIComponent(GetSelection(textareaId))+'&flatView='+(document.getElementById('flatView').checked?'true':'false')+'&showNulls='+(document.getElementById('showNulls').checked?'true':'false')+'&hideBoringCols='+(document.getElementById('hideBoringCols').checked?'true':'false');
                 window.open(URL);
         }
 
@@ -651,6 +684,9 @@
             var dataForTable = flatView ? flattenJSON(lastRecordset) : lastRecordset;
             if (!document.getElementById('showNulls').checked) {
                 dataForTable = removeNullColumns(dataForTable);
+            }
+            if (document.getElementById('hideBoringCols').checked) {
+                dataForTable = removeBoringColumns(dataForTable);
             }
             if (transposeView) {
                 dataForTable = transposeRecordset(dataForTable);
@@ -721,6 +757,11 @@
             refreshResultView();
         }
 
+        //a cleared contenteditable cell can still hold whitespace/non-breaking spaces/newlines, so treat those as blank too
+        function isBlankCellValue(value) {
+            return value === null || value === undefined || String(value).replace(/[\s ​]/g, '') === '';
+        }
+
         function saveGridEdits() {
             var keys = Object.keys(pendingEdits);
             if (keys.length === 0) return;
@@ -737,7 +778,15 @@
                     sobj.set('Id', edit.id);
                     recordsByType[edit.object][edit.id] = sobj;
                 }
-                recordsByType[edit.object][edit.id].set(edit.field, edit.value);
+                var target = recordsByType[edit.object][edit.id];
+                if (isBlankCellValue(edit.value)) {
+                    //SOAP rejects an empty string for non-text fields (e.g. "'' is not valid for the type xsd:double"),
+                    //so a cleared cell must be sent via fieldsToNull instead of as a field value
+                    if (!target.fieldsToNull) target.fieldsToNull = [];
+                    target.fieldsToNull.push(edit.field);
+                } else {
+                    target.set(edit.field, edit.value);
+                }
             }
 
             showSpinner();
@@ -774,7 +823,7 @@
                         if (lastRecordset) {
                             for (var r = 0; r < lastRecordset.length; r++) {
                                 if (lastRecordset[r].Id === edit2.id) {
-                                    lastRecordset[r][edit2.field] = edit2.value;
+                                    lastRecordset[r][edit2.field] = isBlankCellValue(edit2.value) ? null : edit2.value;
                                     break;
                                 }
                             }
@@ -1097,6 +1146,9 @@
                     if (!document.getElementById('showNulls').checked) {
                         dataForTable = removeNullColumns(dataForTable);
                     }
+                    if (document.getElementById('hideBoringCols').checked) {
+                        dataForTable = removeBoringColumns(dataForTable);
+                    }
                     if (transposeView) {
                         dataForTable = transposeRecordset(dataForTable);
                     }
@@ -1378,6 +1430,10 @@ Use this tool to visualise the json, for example this one:
                     <input type="checkbox" id="showNulls" name="showNulls" value="Yes" onclick="javascript:refreshResultView();"/>
                     <label for="showNulls" title="When not selected, the columns that are NULL in every record are hidden">Show nulls</label>
                 </span>
+                <span style="display:block;">
+                    <input type="checkbox" id="hideBoringCols" name="hideBoringCols" value="Yes" onclick="javascript:refreshResultView();"/>
+                    <label for="hideBoringCols" title="When selected, the columns that have the same value in every record (e.g. all blank, or all &quot;xyz&quot;) are hidden. Id is always shown. Needs at least 2 records.">Hide boring cols</label>
+                </span>
             </span>
         </fieldset>
         <fieldset style="display:inline-block; vertical-align:top; border:1px solid #d8dde6; margin:0; padding:2px 8px;">
@@ -1504,6 +1560,10 @@ Use this tool to visualise the json, for example this one:
     var showNulls = url.searchParams.get("showNulls");
     if (showNulls != null) {
         document.getElementById('showNulls').checked = (showNulls=='true');
+    }
+    var hideBoringCols = url.searchParams.get("hideBoringCols");
+    if (hideBoringCols != null) {
+        document.getElementById('hideBoringCols').checked = (hideBoringCols=='true');
     }
     if (q != null) {
         document.getElementById('SOQLExp').value = q;

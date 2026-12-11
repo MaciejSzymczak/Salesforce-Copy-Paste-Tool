@@ -603,6 +603,20 @@ document.getElementById('myModal').style.display = "none";
                 }
 
                 //---------------------------------------------------------------------------------
+                //a cell counts as blank when it holds only whitespace, &nbsp;, <br> or zero-width characters
+                function isBlankCellValue(html) {
+                    if (html === null || html === undefined) return true;
+                    return String(html).replace(/&nbsp;|<br\s*\/?>/gi, '').replace(/[\s ​]/g, '') === '';
+                }
+
+                //the SOAP API ignores fields sent as null/'' on update/upsert ('' even fails on non-text fields:
+                //"'' is not valid for the type xsd:double"), so a field is cleared only via fieldsToNull
+                function setFieldToNull(record, fieldName) {
+                    fieldName = (fieldName + '').replaceAll(':DATE(DDMMYYYY)', '').replaceAll(':NUMBER', '');
+                    if (!record.fieldsToNull) record.fieldsToNull = [];
+                    if (record.fieldsToNull.indexOf(fieldName) < 0) record.fieldsToNull.push(fieldName);
+                }
+
                 gconfigurationId="";
                 gcount=0;
                 function doDML(configurationId,sobjectName,DMLoperation,syncField,maxRecords,InsertNullValues,listOfFields) {
@@ -639,15 +653,15 @@ document.getElementById('myModal').style.display = "none";
                                 var fieldName = listOfFields[k];
                                 //ignore not updatable fields (fieldName-)
                                 if (fieldName == listOfFields[k].replaceAll("-", "")) {
-                                    if ((table.rows[i].cells[k].innerHTML=="" || table.rows[i].cells[k].innerHTML.trim()=="")&&(fieldName!=syncField)) {
+                                    if (isBlankCellValue(table.rows[i].cells[k].innerHTML)&&(fieldName!=syncField)) {
                                         if (InsertNullValues) {
                                             if (exteralId2Id[fieldName.toUpperCase()]==undefined) {
-                                                record.set(fieldName,null);
+                                                setFieldToNull(record, fieldName);
                                             } else {
-                                                record.set(exteralId2Id[fieldName.toUpperCase()].fieldName, null);
+                                                setFieldToNull(record, exteralId2Id[fieldName.toUpperCase()].fieldName);
                                             }
-                                        }     
-                                    }   
+                                        }
+                                    }
                                     else { 
                                         var currentToken=table.rows[i].cells[k].innerHTML.trim();
                                         currentToken = currentToken.replaceAll("~tab~", String.fromCharCode(9));
@@ -669,7 +683,11 @@ document.getElementById('myModal').style.display = "none";
 												if (currentToken == "-") currentToken = null;
 												//alert(fieldName +"    :    "+currentToken );
 											}
-                                            record.set(fieldName,currentToken);
+                                            if (currentToken === null) {
+                                                setFieldToNull(record, fieldName);
+                                            } else {
+                                                record.set(fieldName,currentToken);
+                                            }
                                         } else {
                                             try {
                                             var tmpSoqlresult = sforce.connection.query( exteralId2Id[fieldName.toUpperCase()].soql.replace("?","'"+currentToken+"'") );
