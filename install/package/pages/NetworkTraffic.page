@@ -5,9 +5,11 @@
 
 <!--
      Network Traffic: logins of the last 7 days per Application (LoginHistory), as a horizontal bar chart
+     OAuth Tokens button: OAuth tokens of all connected apps (OauthToken), newest 5000, sortable and filterable per column
+     Show SOQL (Graph) / Show SOQL (OAuth) buttons: the query in a popup, with Copy and Open in SOQL Explorer
 
      @author Maciej Szymczak, All rights reserved
-     @version 2026.10
+     @version 2026.12
 -->
 
 <script src="../../soap/ajax/64.0/connection.js"></script>
@@ -38,6 +40,8 @@
         var detailsUrl = '';
         var chartRows = [];  // last result for the download: {app, users, count}
         var chartDays = 0;
+        var chartSoqlText = '';   // SOQL of the chart, for "Show SOQL (Graph)"
+        var tokenSoqlText = '';   // SOQL of the OAuth tokens, for "Show SOQL (OAuth)"
 
         function download(data, filename, type) {
         var a = document.createElement("a"),
@@ -90,8 +94,10 @@
                     days = defaultDays;
                     document.getElementById('days').value = days;
                 }
+                var chartSoql = chartQuery(days);
+                chartSoqlText = chartSoql;
                 detailsUrl = '/apex/SOQLExplorer?header=Traffic+Details&q='
-                    + encodeURIComponent('SELECT\n    UserId,\n    LoginType,\n    Application,\n    SourceIp,\n    Status\nFROM LoginHistory\nWHERE LoginTime = last_n_days:' + days + '\nORDER BY LoginTime DESC')
+                    + encodeURIComponent(chartSoql)
                     + '&flatView=false';
                 var mySOQL = `
                     SELECT
@@ -187,16 +193,212 @@
                 }
             catch(err)
             {
-                // the AJAX toolkit needs the "API Enabled" user permission
-                var errText = (err && err.faultcode ? err.faultcode + ' ' + err.faultstring : String(err));
-                if (errText.indexOf('API_CURRENTLY_DISABLED') >= 0 || errText.indexOf('API_DISABLED_FOR_ORG') >= 0) {
-                    document.getElementById('divSummary').innerHTML = '';
-                    document.getElementById('divChart').innerHTML = '<div class="slds-notify slds-notify_alert slds-theme_alert-texture slds-theme_error" role="alert">'
-                        + '<h2>API access is missing. Add the permission set "Copy Paste Tool Admin" (API Enabled) to your user to make it work.</h2></div>';
-                } else {
-                    document.getElementById('divChart').innerHTML = escapeHtml(errText);
-                }
+                showError(err);
             }
+        }
+
+        function showError(err) {
+            // the AJAX toolkit needs the "API Enabled" user permission
+            var errText = (err && err.faultcode ? err.faultcode + ' ' + err.faultstring : String(err));
+            if (errText.indexOf('API_CURRENTLY_DISABLED') >= 0 || errText.indexOf('API_DISABLED_FOR_ORG') >= 0) {
+                document.getElementById('divSummary').innerHTML = '';
+                document.getElementById('divChart').innerHTML = '<div class="slds-notify slds-notify_alert slds-theme_alert-texture slds-theme_error" role="alert">'
+                    + '<h2>API access is missing. Add the permission set "Copy Paste Tool Admin" (API Enabled) to your user to make it work.</h2></div>';
+            } else {
+                document.getElementById('divSummary').innerHTML = '';
+                document.getElementById('divChart').innerHTML = escapeHtml(errText);
+            }
+        }
+
+        // OAuth tokens of all connected apps, as a table in place of the chart (Refresh shows the chart again)
+        function oauthTokens() {
+            document.getElementById('divSummary').innerHTML = 'Loading...';
+            document.getElementById('divChart').innerHTML = '';
+            setTimeout(showOAuthTokens, 10);
+        }
+
+        function formatDate(s) {
+            if (!s) { return ''; }
+            var d = new Date(s);
+            return isNaN(d.getTime()) ? String(s) : d.toLocaleString();
+        }
+
+        var TOKEN_LIMIT = 5000;
+        var TOKEN_FIELDS = 'User.Name, User.Username, AppName, CreatedDate, LastUsedDate, UseCount, AppMenuItemId';
+        var TOKEN_SOQL = 'SELECT ' + TOKEN_FIELDS + ', LastModifiedDate FROM OauthToken ORDER BY LastModifiedDate DESC LIMIT ' + TOKEN_LIMIT;
+
+        function chartQuery(days) {
+            return 'SELECT\n    UserId,\n    LoginType,\n    Application,\n    SourceIp,\n    Status\nFROM LoginHistory\nWHERE LoginTime = last_n_days:' + days + '\nORDER BY LoginTime DESC';
+        }
+        // columns of the OAuth Tokens table: label, value of a record, type (text, date, number)
+        var TOKEN_COLS = [
+            { label: 'User Name',          type: 'text',   get: function(r) { return (r.User || {}).Name || ''; } },
+            { label: 'Username',           type: 'text',   get: function(r) { return (r.User || {}).Username || ''; } },
+            { label: 'App Name',           type: 'text',   get: function(r) { return r.AppName || ''; } },
+            { label: 'Created Date',       type: 'date',   get: function(r) { return r.CreatedDate || ''; } },
+            { label: 'Last Modified Date', type: 'date',   get: function(r) { return r.LastModifiedDate || ''; } },
+            { label: 'Last Used Date',     type: 'date',   get: function(r) { return r.LastUsedDate || ''; } },
+            { label: 'Use Count',          type: 'number', get: function(r) { return r.UseCount || ''; } },
+            { label: 'App Menu Item Id',   type: 'text',   get: function(r) { return r.AppMenuItemId || ''; } }
+        ];
+        var tokenRows = [];      // [{ raw: [...], text: [...] }] in the order of the query
+        var tokenSort = { col: -1, dir: 1 };  // -1 = query order (LastModifiedDate desc)
+        var tokenQueryNote = '';
+
+        function showOAuthTokens() {
+            try {
+                // LastModifiedDate desc as asked; fall back when the org rejects the field or the ORDER BY on OauthToken
+                var fields = TOKEN_FIELDS;
+                var attempts = [
+                    { soql: TOKEN_SOQL, note: 'newest Last Modified Date first' },
+                    { soql: 'SELECT ' + fields + ' FROM OauthToken ORDER BY CreatedDate DESC LIMIT ' + TOKEN_LIMIT, note: 'newest Created Date first (Last Modified Date is not available)' },
+                    { soql: 'SELECT ' + fields + ' FROM OauthToken LIMIT ' + TOKEN_LIMIT, note: 'unsorted (ORDER BY is not available)' }
+                ];
+                var result = null, lastErr = null;
+                for (var a = 0; a < attempts.length && !result; a++) {
+                    try {
+                        tokenSoqlText = attempts[a].soql;  // the one tried last is shown, also when it failed
+                        result = sforce.connection.query(attempts[a].soql);
+                        tokenQueryNote = attempts[a].note;
+                    } catch (e) {
+                        lastErr = e;
+                        var t = (e && e.faultcode ? e.faultcode + ' ' + e.faultstring : String(e));
+                        // API access errors: no point in trying the other queries
+                        if (t.indexOf('API_CURRENTLY_DISABLED') >= 0 || t.indexOf('API_DISABLED_FOR_ORG') >= 0) { throw e; }
+                    }
+                }
+                if (!result) { throw lastErr; }
+                var records = [];
+                while (true) {
+                    records = records.concat(result.getArray("records"));
+                    if (result.getBoolean("done") || records.length >= TOKEN_LIMIT) { break; }
+                    result = sforce.connection.queryMore(result.queryLocator);
+                }
+                records = records.slice(0, TOKEN_LIMIT);
+
+                tokenRows = records.map(function(r) {
+                    var raw = TOKEN_COLS.map(function(c) { return c.get(r); });
+                    var text = raw.map(function(v, i) { return TOKEN_COLS[i].type == 'date' ? formatDate(v) : String(v); });
+                    return { raw: raw, text: text };
+                });
+                tokenSort = { col: -1, dir: 1 };
+
+                // header row with sortable labels, second row with one filter box per column
+                var html = '<table class="slds-table slds-table_cell-buffer slds-table_bordered slds-table_striped"><thead><tr class="slds-line-height_reset">';
+                for (var c = 0; c < TOKEN_COLS.length; c++) {
+                    html += '<th scope="col" style="cursor: pointer;" title="Click to sort" onclick="sortTokens(' + c + ');">'
+                        + '<div class="slds-truncate">' + escapeHtml(TOKEN_COLS[c].label) + '<span id="tokSort' + c + '"></span></div></th>';
+                }
+                html += '</tr><tr>';
+                for (var f = 0; f < TOKEN_COLS.length; f++) {
+                    html += '<th><input type="text" id="tokFilter' + f + '" class="slds-input" style="min-width: 60px; height: 1.75rem; min-height: 1.75rem;" placeholder="Filter" oninput="renderTokens();"/></th>';
+                }
+                html += '</tr></thead><tbody id="tokBody"></tbody></table>';
+                document.getElementById('divChart').innerHTML = records.length ? html : 'No OAuth tokens found.';
+                if (records.length) { renderTokens(); } else { document.getElementById('divSummary').innerHTML = '0 OAuth tokens. Click Refresh to see the chart again.'; }
+            }
+            catch(err)
+            {
+                showError(err);
+            }
+        }
+
+        // popup with the SOQL of the chart ('graph') or of the OAuth tokens ('oauth');
+        // before a run it shows the query that would run
+        var popupSoql = '';
+        function showSoql(which) {
+            if (which == 'oauth') {
+                popupSoql = tokenSoqlText || TOKEN_SOQL;
+                document.getElementById('soqlTitle').innerHTML = 'SOQL: OAuth Tokens';
+            } else {
+                var days = parseInt(document.getElementById('days').value, 10);
+                popupSoql = chartSoqlText || chartQuery(days > 0 ? days : defaultDays);
+                document.getElementById('soqlTitle').innerHTML = 'SOQL: Graph (Logins per Application)';
+            }
+            document.getElementById('soqlText').value = popupSoql;
+            document.getElementById('soqlCopied').innerHTML = '';
+            document.getElementById('soqlModal').style.display = 'block';
+            document.getElementById('soqlText').focus();
+            document.getElementById('soqlText').select();
+        }
+
+        function closeSoql() {
+            document.getElementById('soqlModal').style.display = 'none';
+        }
+
+        function copySoql() {
+            var ta = document.getElementById('soqlText');
+            ta.focus();
+            ta.select();
+            var ok = false;
+            try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+            document.getElementById('soqlCopied').innerHTML = ok ? 'Copied.' : 'Press Ctrl+C to copy.';
+        }
+
+        function openSoqlExplorer() {
+            if (!popupSoql) { return; }
+            window.open('/apex/SOQLExplorer?q=' + encodeURIComponent(popupSoql) + '&flatView=false', '_blank');
+        }
+
+        document.addEventListener('keydown', function(e) {
+            var m = document.getElementById('soqlModal');
+            if (m && m.style.display == 'block' && (e.key === 'Escape' || e.key === 'Esc')) { closeSoql(); }
+        });
+
+        // click on a heading: ascending, again: descending
+        function sortTokens(col) {
+            tokenSort = { col: col, dir: tokenSort.col == col ? -tokenSort.dir : 1 };
+            renderTokens();
+        }
+
+        function compareTokenValues(type, a, b) {
+            if (a === '' && b === '') { return 0; }
+            if (a === '') { return 1; }   // blanks last
+            if (b === '') { return -1; }
+            if (type == 'number') { return parseFloat(a) - parseFloat(b); }
+            if (type == 'date') { return new Date(a).getTime() - new Date(b).getTime(); }
+            return String(a).localeCompare(String(b), undefined, { sensitivity: 'base' });
+        }
+
+        // filters (case-insensitive "contains" on the shown text, all filters must match) and sorting, then the table body
+        function renderTokens() {
+            var filters = TOKEN_COLS.map(function(c, i) {
+                var el = document.getElementById('tokFilter' + i);
+                return el ? el.value.trim().toLowerCase() : '';
+            });
+            var rows = tokenRows.filter(function(row) {
+                for (var i = 0; i < filters.length; i++) {
+                    if (filters[i] && row.text[i].toLowerCase().indexOf(filters[i]) < 0) { return false; }
+                }
+                return true;
+            });
+            if (tokenSort.col >= 0) {
+                var col = tokenSort.col, type = TOKEN_COLS[col].type, dir = tokenSort.dir;
+                rows = rows.map(function(row, i) { return { row: row, i: i }; });
+                rows.sort(function(x, y) {
+                    var a = x.row.raw[col], b = y.row.raw[col];
+                    if (a === '' || b === '') { return compareTokenValues(type, a, b) || x.i - y.i; }  // blanks last in both directions
+                    return dir * compareTokenValues(type, a, b) || x.i - y.i;
+                });
+                rows = rows.map(function(x) { return x.row; });
+            }
+            var html = '';
+            for (var r = 0; r < rows.length; r++) {
+                html += '<tr>';
+                for (var k = 0; k < rows[r].text.length; k++) {
+                    html += '<td><div class="slds-truncate" title="' + escapeHtml(rows[r].text[k]) + '">' + escapeHtml(rows[r].text[k]) + '</div></td>';
+                }
+                html += '</tr>';
+            }
+            document.getElementById('tokBody').innerHTML = html;
+            for (var s = 0; s < TOKEN_COLS.length; s++) {
+                document.getElementById('tokSort' + s).innerHTML = s == tokenSort.col ? (tokenSort.dir > 0 ? ' &#9650;' : ' &#9660;') : '';
+            }
+            document.getElementById('divSummary').innerHTML = tokenRows.length + ' OAuth tokens'
+                + (tokenRows.length >= TOKEN_LIMIT ? ' (limit of ' + TOKEN_LIMIT + ' reached)' : '')
+                + ', ' + escapeHtml(tokenQueryNote)
+                + (rows.length != tokenRows.length ? ', ' + rows.length + ' shown after filtering' : '')
+                + '. Click a heading to sort, type in the boxes to filter. Click Refresh to see the chart again.';
         }
 
 </script>
@@ -231,6 +433,15 @@
    <td style="vertical-align: bottom; padding-left: 4px;">
         <button class="slds-button slds-button_neutral" onclick="javascript:downloadText();">Download</button>
    </td>
+   <td style="vertical-align: bottom; padding-left: 4px;">
+        <button class="slds-button slds-button_neutral" onclick="javascript:showSoql('graph');">Show SOQL (Graph)</button>
+   </td>
+   <td style="vertical-align: bottom; padding-left: 4px;">
+        <button class="slds-button slds-button_neutral" onclick="javascript:oauthTokens();">OAuth Tokens</button>
+   </td>
+   <td style="vertical-align: bottom; padding-left: 4px;">
+        <button class="slds-button slds-button_neutral" onclick="javascript:showSoql('oauth');">Show SOQL (OAuth)</button>
+   </td>
    </tr>
    </table>
 
@@ -239,6 +450,27 @@
 
 <div id="divSummary" class="slds-text-body_regular" style="margin: 5px;">Loading...</div>
 <div id="divChart" style="margin: 5px;"></div>
+
+<!-- Show SOQL popup -->
+<div id="soqlModal" style="display: none;">
+  <section role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="soqlTitle" class="slds-modal slds-fade-in-open" style="z-index: 9500;">
+    <div class="slds-modal__container">
+      <header class="slds-modal__header">
+        <h2 id="soqlTitle" class="slds-text-heading_medium">SOQL</h2>
+      </header>
+      <div class="slds-modal__content slds-p-around_medium">
+        <textarea id="soqlText" class="slds-textarea" readonly="readonly" rows="10" style="font-family: monospace; width: 100%;"></textarea>
+        <div id="soqlCopied" class="slds-text-body_small" style="min-height: 1.2em;"></div>
+      </div>
+      <footer class="slds-modal__footer">
+        <button class="slds-button slds-button_neutral" onclick="javascript:openSoqlExplorer();">Open in SOQL Explorer</button>
+        <button class="slds-button slds-button_neutral" onclick="javascript:copySoql();">Copy</button>
+        <button class="slds-button slds-button_brand" onclick="javascript:closeSoql();">Close</button>
+      </footer>
+    </div>
+  </section>
+  <div class="slds-backdrop slds-backdrop_open" style="z-index: 9400;" onclick="javascript:closeSoql();"></div>
+</div>
 
 <script>
         document.getElementById('days').value = defaultDays;

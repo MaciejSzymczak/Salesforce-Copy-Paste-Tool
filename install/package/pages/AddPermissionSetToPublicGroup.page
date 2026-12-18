@@ -4,13 +4,13 @@
 
 
 <!--
-     Add PermissionSet to Public Group: assigns a permission set to every user directly assigned to public groups
-     OR having the profiles OR the roles OR selected by name
-     (users who already have it are skipped); tab "Reversal": deletes the assignments the current user made (today, last 3 days, ...);
-     AJAX toolkit only, no Apex
+     Add PermissionSet to Public Group: assigns permission sets and/or permission set groups to every user directly assigned
+     to public groups OR having the profiles OR the roles OR selected by name OR (checkbox) every active user owning an open
+     opportunity (users who already have it are skipped); tab "Reversal": deletes the assignments the current user made
+     (today, last 3 days, ...); AJAX toolkit only, no Apex
 
      @author Maciej Szymczak, All rights reserved
-     @version 2026.11
+     @version 2026.12
 -->
 
 <script src="../../soap/ajax/64.0/connection.js"></script>
@@ -97,12 +97,7 @@
             }
             catch(err)
             {
-                var errText = (err && err.faultcode ? err.faultcode + ' ' + err.faultstring : (err && err.message ? err.message : String(err)));
-                if (errText.indexOf('API_CURRENTLY_DISABLED') >= 0 || errText.indexOf('API_DISABLED_FOR_ORG') >= 0) {
-                    showMessage('API access is missing. Add the permission set "Copy Paste Tool Admin" (API Enabled) to your user to make it work.', 'error');
-                } else {
-                    showMessage(escapeHtml(errText), 'error');
-                }
+                apiError(err);
             }
         }
 
@@ -125,7 +120,11 @@
                        idPrefix: '005', nameFields: ['Name', 'Username'], all: [], selected: [], minChars: 3, labels: {} },
             // permission sets of permission set groups cannot be assigned: left out
             permissionSet: { what: 'Permission set', object: 'PermissionSet', where: ' WHERE IsOwnedByProfile = false AND PermissionSetGroupId = null',
-                       valueField: 'Name', labelField: 'Label', idPrefix: '0PS', nameFields: ['Name', 'Label'], all: [], selected: [] }
+                       valueField: 'Name', labelField: 'Label', idPrefix: '0PS', nameFields: ['Name', 'Label'], all: [], selected: [] },
+            // PermissionSetGroup has no Name field (selectFields: the fields read besides Id, valueField and labelField)
+            permissionSetGroup: { what: 'Permission set group', object: 'PermissionSetGroup', where: '',
+                       valueField: 'DeveloperName', labelField: 'MasterLabel', idPrefix: '0PG', nameFields: ['DeveloperName', 'MasterLabel'],
+                       selectFields: [], all: [], selected: [] }
         };
 
         // the list of the values matching the typed text (any part of the label or the API name), with checkboxes
@@ -263,18 +262,20 @@
                     + ' style="padding: 0 4px;">x</button></span>';
             }
             document.getElementById(key + 'Pills').innerHTML = pills;
-            if (key === 'permissionSet') updateButtons();
+            if (key === 'permissionSet' || key === 'permissionSetGroup') updateButtons();
         }
 
         // the records of the selected values (by Id, API name or label); exactly one record per value
         function resolveSelected(key) {
             var config = MULTI[key];
             var records = [];
+            var fields = ['Id'].concat(config.selectFields || ['Name']);
+            [config.valueField, config.labelField].forEach(function(f) { if (fields.indexOf(f) < 0) fields.push(f); });
             for (var i = 0; i < config.selected.length; i++) {
                 var value = config.selected[i];
                 var where = isId(value, config.idPrefix) ? "Id = " + soqlString(value)
                     : '(' + config.nameFields.map(function(f) { return f + ' = ' + soqlString(value); }).join(' OR ') + ')';
-                records.push(single(queryAllRecords("SELECT Id, Name" + (config.labelField !== 'Name' ? ', ' + config.labelField : '')
+                records.push(single(queryAllRecords("SELECT " + fields.join(', ')
                     + " FROM " + config.object
                     + (config.where ? config.where + ' AND ' : ' WHERE ') + where), config.what, value));
             }
@@ -284,6 +285,20 @@
         // the message below the description: plain text (theme is not shown)
         function showMessage(html, theme) {
             document.getElementById('divSummary').innerHTML = html;
+        }
+
+        // a message the user must see (what to select, errors): in a popup window - the area below the form is often
+        // out of sight. html: already escaped
+        function showPopup(html, theme) {
+            document.getElementById('popupTitle').innerHTML = theme === 'error' ? 'Error' : 'Information';
+            document.getElementById('popupTitle').style.color = theme === 'error' ? '#ba0517' : '';
+            document.getElementById('popupBody').innerHTML = html;
+            document.getElementById('popupModal').style.display = 'block';
+            document.getElementById('popupOkButton').focus();
+        }
+
+        function closePopup() {
+            document.getElementById('popupModal').style.display = 'none';
         }
 
         //  ******************************************
@@ -298,9 +313,30 @@
         };
         var pending = null;  // the prepared action: {action, title, counts, users, rows, toProcess}
 
-        // the buttons are shown only when a permission set is selected
+        // a permission set or a permission set group is selected?
+        function targetSelected() {
+            return !!(MULTI.permissionSet.selected.length || MULTI.permissionSetGroup.selected.length);
+        }
+
+        // the selected permission sets and permission set groups: what is added / deleted. field: the field of
+        // PermissionSetAssignment holding it (a group is assigned by PermissionSetGroupId)
+        function selectedTargets() {
+            var targets = resolveSelected('permissionSet').map(function(x) {
+                return { id: x.Id, name: x.Name, label: x.Label, field: 'PermissionSetId' };
+            });
+            return targets.concat(resolveSelected('permissionSetGroup').map(function(x) {
+                return { id: x.Id, name: x.DeveloperName, label: x.MasterLabel + ' (group)', field: 'PermissionSetGroupId' };
+            }));
+        }
+
+        // the Ids of the targets assigned by the given field
+        function targetIds(targets, field) {
+            return targets.filter(function(t) { return t.field === field; }).map(function(t) { return t.id; });
+        }
+
+        // the buttons are shown only when a permission set or a permission set group is selected
         function updateButtons() {
-            document.getElementById('actionButtons').style.display = MULTI.permissionSet.selected.length ? '' : 'none';
+            document.getElementById('actionButtons').style.display = targetSelected() ? '' : 'none';
         }
 
         function setButtonsDisabled(disabled) {
@@ -322,24 +358,32 @@
         function apiError(err) {
             // the AJAX toolkit needs the "API Enabled" user permission
             var errText = (err && err.faultcode ? err.faultcode + ' ' + err.faultstring : (err && err.message ? err.message : String(err)));
+            showMessage('');
             if (errText.indexOf('API_CURRENTLY_DISABLED') >= 0 || errText.indexOf('API_DISABLED_FOR_ORG') >= 0) {
-                showMessage('API access is missing. Add the permission set "Copy Paste Tool Admin" (API Enabled) to your user to make it work.', 'error');
+                showPopup('API access is missing. Add the permission set "Copy Paste Tool Admin" (API Enabled) to your user to make it work.', 'error');
             } else {
-                showMessage(escapeHtml(errText), 'error');
+                showPopup(escapeHtml(errText), 'error');
             }
         }
 
-        // a public group, profile, role or user is selected?
+        // checkbox "All active users with open opps"
+        function openOppsChecked() {
+            return document.getElementById('openOppsCheck').checked;
+        }
+
+        // a public group, profile, role or user is selected (or the checkbox "All active users with open opps" ticked)?
         function scopeSelected() {
-            return !!(MULTI.group.selected.length || MULTI.profile.selected.length || MULTI.role.selected.length || MULTI.user.selected.length);
+            return !!(MULTI.group.selected.length || MULTI.profile.selected.length || MULTI.role.selected.length || MULTI.user.selected.length
+                || openOppsChecked());
         }
 
         // Users: directly assigned to the public groups OR active users with the profiles
-        // OR active users with the roles OR the selected users (a user found more than once counts once)
+        // OR active users with the roles OR the selected users OR (checkbox) the active users owning an open opportunity
+        // (a user found more than once counts once)
         function usersInScope() {
             // by Id, Name (API name) or label
             var scope = { groups: resolveSelected('group'), profiles: resolveSelected('profile'), roles: resolveSelected('role'),
-                          selectedUsers: resolveSelected('user'), userIds: [] };
+                          selectedUsers: resolveSelected('user'), openOpps: openOppsChecked(), userIds: [] };
             var seenUser = {};
             scope.addUser = function(userId) {
                 if (String(userId).substring(0, 3) === '005' && !seenUser[userId]) {
@@ -357,57 +401,67 @@
             scope.roleUsers = queryByIds("SELECT Id FROM User WHERE IsActive = true AND UserRoleId IN ", ids(scope.roles));
             for (var q = 0; q < scope.roleUsers.length; q++) scope.addUser(scope.roleUsers[q].Id);
             for (var t = 0; t < scope.selectedUsers.length; t++) scope.addUser(scope.selectedUsers[t].Id);
+            scope.openOppUsers = scope.openOpps
+                ? queryAllRecords("SELECT Id FROM User WHERE IsActive = true AND Id IN (SELECT OwnerId FROM Opportunity WHERE IsClosed = false)")
+                : [];
+            for (var o = 0; o < scope.openOppUsers.length; o++) scope.addUser(scope.openOppUsers[o].Id);
             return scope;
         }
 
         // "public group(s) X (00G...) OR profile(s) Y (00e...)"
         function scopeText(scope) {
-            return [['public group(s)', scope.groups], ['profile(s)', scope.profiles], ['role(s)', scope.roles], ['user(s)', scope.selectedUsers]]
+            var parts = [['public group(s)', scope.groups], ['profile(s)', scope.profiles], ['role(s)', scope.roles], ['user(s)', scope.selectedUsers]]
                 .filter(function(x) { return x[1].length; })
                 .map(function(x) {
                     return x[0] + ' ' + x[1].map(function(r) { return '<b>' + escapeHtml(r.Name) + '</b> (' + r.Id + ')'; }).join(', ');
-                }).join(' OR ');
+                });
+            if (scope.openOpps) parts.push('<b>all active users with open opportunities</b>');
+            return parts.join(' OR ');
         }
 
         function prepare(action) {
             try {
-                if (!MULTI.permissionSet.selected.length) {
-                    showMessage('Select a Permission Set Name.', 'warning');
+                if (!targetSelected()) {
+                    showMessage('');
+                    showPopup('Select a Permission Set Name or a Permission Set Group Name.', 'warning');
                     return;
                 }
                 // no public group, profile, role or user selected: all active users
                 var allUsers = !scopeSelected();
 
                 //  ******************************************
-                //  ************ Public groups, profiles, roles, users and permission sets
+                //  ************ Public groups, profiles, roles, users, permission sets and permission set groups
                 //  ******************************************
                 var scope = usersInScope();
                 var groups = scope.groups, profiles = scope.profiles, roles = scope.roles, selectedUsers = scope.selectedUsers;
-                var permissionSets = resolveSelected('permissionSet');
+                var targets = selectedTargets();
                 var userIds = scope.userIds, addUser = scope.addUser;
                 var groupUsers = scope.groupUsers, profileUsers = scope.profileUsers, roleUsers = scope.roleUsers;
-                var ids = function(records) { return records.map(function(x) { return x.Id; }); };
                 // standard users only (no guest, automated process, integration users)
                 var activeUsers = allUsers ? queryAllRecords("SELECT Id FROM User WHERE IsActive = true AND UserType = 'Standard'") : [];
                 for (var a = 0; a < activeUsers.length; a++) addUser(activeUsers[a].Id);
 
                 //  ******************************************
-                //  ************ Users who have the permission sets (assignment Id per user and permission set)
+                //  ************ Users who have the permission sets / groups (assignment Id per user and permission set / group)
                 //  ******************************************
-                var existing = {};  // user Id + '|' + permission set Id -> assignment Id
-                var assignments = queryByIds("SELECT Id, AssigneeId, PermissionSetId FROM PermissionSetAssignment WHERE PermissionSetId IN ('"
-                    + ids(permissionSets).join("','") + "') AND AssigneeId IN ", userIds);
-                for (var j = 0; j < assignments.length; j++) {
-                    existing[assignments[j].AssigneeId + '|' + assignments[j].PermissionSetId] = assignments[j].Id;
-                }
+                var existing = {};  // user Id + '|' + permission set or permission set group Id -> assignment Id
+                ['PermissionSetId', 'PermissionSetGroupId'].forEach(function(field) {
+                    var fieldIds = targetIds(targets, field);
+                    if (!fieldIds.length) return;
+                    var assignments = queryByIds("SELECT Id, AssigneeId, " + field + " FROM PermissionSetAssignment WHERE " + field + " IN ('"
+                        + fieldIds.join("','") + "') AND AssigneeId IN ", userIds);
+                    for (var j = 0; j < assignments.length; j++) {
+                        existing[assignments[j].AssigneeId + '|' + assignments[j][field]] = assignments[j].Id;
+                    }
+                });
 
                 //  ******************************************
-                //  ************ Users in scope x permission sets (for the confirmation screen), sorted by permission set and name
+                //  ************ Users in scope x permission sets / groups (for the confirmation screen), sorted by target and name
                 //  ******************************************
                 var users = queryByIds("SELECT Id, Name, Username, Profile.Name, UserRole.Name, IsActive FROM User WHERE Id IN ", userIds)
                     .sort(function(a, b) { return String(a.Name).localeCompare(String(b.Name)); });
                 var rows = [];
-                for (var s = 0; s < permissionSets.length; s++) {
+                for (var s = 0; s < targets.length; s++) {
                     for (var u = 0; u < users.length; u++) {
                         rows.push({
                             id: users[u].Id,
@@ -416,18 +470,19 @@
                             profile: users[u].Profile ? users[u].Profile.Name : '',
                             role: users[u].UserRole ? users[u].UserRole.Name : '',
                             active: users[u].IsActive === 'true',
-                            permissionSetId: permissionSets[s].Id,
-                            permissionSet: permissionSets[s].Label,
-                            assignmentId: existing[users[u].Id + '|' + permissionSets[s].Id] || null
+                            targetId: targets[s].id,
+                            targetField: targets[s].field,
+                            permissionSet: targets[s].label,
+                            assignmentId: existing[users[u].Id + '|' + targets[s].id] || null
                         });
                     }
                 }
 
-                // add: the users without the permission set; delete: the assignments of the users with it
+                // add: the users without the permission set / group; delete: the assignments of the users with it
                 var toProcess = rows.filter(function(r) { return action === 'add' ? !r.assignmentId : !!r.assignmentId; });
 
-                var title = 'Permission set(s) ' + permissionSets.map(function(x) {
-                        return '<b>' + escapeHtml(x.Label) + '</b> (' + escapeHtml(x.Name) + ', ' + x.Id + ')';
+                var title = 'Permission set(s) / group(s) ' + targets.map(function(x) {
+                        return '<b>' + escapeHtml(x.label) + '</b> (' + escapeHtml(x.name) + ', ' + x.id + ')';
                     }).join(', ')
                     + ' ' + ACTIONS[action].title + (allUsers ? ' <b>ALL ACTIVE STANDARD USERS</b> (no public group, profile, role or user selected)'
                         : ' the users of: ' + scopeText(scope));
@@ -440,10 +495,11 @@
                         profiles.length ? ['Active users of the profiles', profileUsers.length] : null,
                         roles.length ? ['Active users of the roles', roleUsers.length] : null,
                         selectedUsers.length ? ['Selected users', selectedUsers.length] : null,
+                        scope.openOpps ? ['Active users with open opportunities', scope.openOppUsers.length] : null,
                         allUsers ? ['All active standard users', activeUsers.length] : null,
                         ['Total users in scope', users.length],
-                        ['Permission sets', permissionSets.length],
-                        ['Users x permission sets', rows.length],
+                        ['Permission sets / groups', targets.length],
+                        ['Users x permission sets / groups', rows.length],
                         [action === 'add' ? 'Already assigned' : 'Not assigned', rows.length - toProcess.length],
                         [action === 'add' ? 'New assignments' : 'Assignments to delete', toProcess.length]
                     ].filter(function(x) { return x; }),
@@ -477,7 +533,7 @@
                 + countsTable(pending.counts) + '<br/>';
             if (pending.rows.length) {
                 html = html + '<table class="slds-table slds-table_cell-buffer slds-table_bordered"><thead><tr>'
-                    + '<th>No</th><th>Permission Set</th><th>User Name</th><th>Username</th><th>Profile Name</th><th>Role Name</th><th>Active</th><th>Action</th>'
+                    + '<th>No</th><th>Permission Set / Group</th><th>User Name</th><th>Username</th><th>Profile Name</th><th>Role Name</th><th>Active</th><th>Action</th>'
                     + '</tr></thead><tbody>';
                 for (var i = 0; i < pending.rows.length; i++) {
                     var r = pending.rows[i];
@@ -521,11 +577,11 @@
         function downloadRows() {
             if (!pending || !pending.rows.length) return;
             var config = ACTIONS[pending.action];
-            var lines = [['No', 'Permission Set', 'Permission Set Id', 'User Id', 'User Name', 'Username', 'Profile Name', 'Role Name', 'Active', 'Action', 'Assignment Id'].map(csvCell).join(',')];
+            var lines = [['No', 'Permission Set / Group', 'Permission Set / Group Id', 'User Id', 'User Name', 'Username', 'Profile Name', 'Role Name', 'Active', 'Action', 'Assignment Id'].map(csvCell).join(',')];
             for (var i = 0; i < pending.rows.length; i++) {
                 var r = pending.rows[i];
                 var willDo = pending.action === 'add' ? !r.assignmentId : !!r.assignmentId;
-                lines.push([i + 1, r.permissionSet, r.permissionSetId, r.id, r.name, r.username, r.profile, r.role, r.active ? 'Yes' : 'No',
+                lines.push([i + 1, r.permissionSet, r.targetId, r.id, r.name, r.username, r.profile, r.role, r.active ? 'Yes' : 'No',
                     willDo ? config.willDo : config.skip, r.assignmentId].map(csvCell).join(','));
             }
             // the byte order mark lets Excel read the file as UTF-8
@@ -572,7 +628,8 @@
                     for (var n = 0; n < chunk.length; n++) {
                         var psa = new sforce.SObject('PermissionSetAssignment');
                         psa.AssigneeId = chunk[n].id;
-                        psa.PermissionSetId = chunk[n].permissionSetId;
+                        // PermissionSetId or (a permission set group) PermissionSetGroupId
+                        psa[chunk[n].targetField] = chunk[n].targetId;
                         newAssignments.push(psa);
                     }
                     results = sforce.connection.create(newAssignments);
@@ -601,7 +658,7 @@
             var summary = pending.title + '<br/><br/>' + countsTable(counts);
             if (errors.length > 0) {
                 summary = summary + '<br/><b>Errors</b>'
-                    + '<table class="slds-table slds-table_cell-buffer slds-table_bordered"><thead><tr><th>Permission Set</th><th>User</th><th>Error</th></tr></thead><tbody>';
+                    + '<table class="slds-table slds-table_cell-buffer slds-table_bordered"><thead><tr><th>Permission Set / Group</th><th>User</th><th>Error</th></tr></thead><tbody>';
                 for (var x = 0; x < errors.length; x++) {
                     var row = errors[x].row;
                     summary = summary + '<tr><td>' + escapeHtml(row.permissionSet) + '</td><td><a href="/' + escapeHtml(row.id) + '" target="_blank">'
@@ -620,7 +677,7 @@
 
         function startSummary() {
             if (!scopeSelected()) {
-                showMessage('Select a Public Group Name, Profile Name, Role Name or User Name.');
+                showPopup('Select a Public Group Name, Profile Name, Role Name or User Name, or tick &quot;All active users with open opps&quot;.');
                 return;
             }
             setButtonsDisabled(true);
@@ -636,34 +693,40 @@
             var scope = usersInScope();
             var users = queryByIds("SELECT Id, Name, Username, Profile.Name, UserRole.Name, IsActive FROM User WHERE Id IN ", scope.userIds)
                 .sort(function(a, b) { return String(a.Name).localeCompare(String(b.Name)); });
-            // permission sets selected: only these (also when nobody has them), otherwise all assigned to the users
-            var permissionSets = resolveSelected('permissionSet');
-            var assignments = queryByIds("SELECT AssigneeId, PermissionSetId, PermissionSet.Name, PermissionSet.Label, PermissionSetGroup.MasterLabel"
+            // permission sets / groups selected: only these (also when nobody has them), otherwise all assigned to the users
+            var targets = selectedTargets();
+            var filters = ['PermissionSetId', 'PermissionSetGroupId'].map(function(field) {
+                var fieldIds = targetIds(targets, field);
+                return fieldIds.length ? field + " IN ('" + fieldIds.join("','") + "')" : null;
+            }).filter(function(x) { return x; });
+            var assignments = queryByIds("SELECT AssigneeId, PermissionSetId, PermissionSetGroupId, PermissionSet.Name, PermissionSet.Label, PermissionSetGroup.MasterLabel"
                 + " FROM PermissionSetAssignment WHERE PermissionSet.IsOwnedByProfile = false"
-                + (permissionSets.length ? " AND PermissionSetId IN ('" + permissionSets.map(function(x) { return x.Id; }).join("','") + "')" : '')
+                + (filters.length ? " AND (" + filters.join(' OR ') + ")" : '')
                 + " AND AssigneeId IN ", scope.userIds);
+            // a column per permission set / group: a group by its Id (its assignments are by PermissionSetGroupId)
             var columns = [], seenColumn = {}, assigned = {};
-            for (var s = 0; s < permissionSets.length; s++) {
-                seenColumn[permissionSets[s].Id] = true;
-                columns.push({ key: permissionSets[s].Id, label: permissionSets[s].Label });
+            for (var s = 0; s < targets.length; s++) {
+                seenColumn[targets[s].id] = true;
+                columns.push({ key: targets[s].id, label: targets[s].label });
             }
             for (var i = 0; i < assignments.length; i++) {
                 var a = assignments[i];
-                if (!seenColumn[a.PermissionSetId]) {
-                    seenColumn[a.PermissionSetId] = true;
-                    columns.push({ key: a.PermissionSetId,
+                var key = a.PermissionSetGroupId || a.PermissionSetId;
+                if (!seenColumn[key]) {
+                    seenColumn[key] = true;
+                    columns.push({ key: key,
                         label: a.PermissionSetGroup ? a.PermissionSetGroup.MasterLabel + ' (group)' : a.PermissionSet.Label });
                 }
-                assigned[a.AssigneeId + '|' + a.PermissionSetId] = true;
+                assigned[a.AssigneeId + '|' + key] = true;
             }
             columns.sort(function(x, y) { return String(x.label).localeCompare(String(y.label)); });
             matrix = { users: users, columns: columns, assigned: assigned };
 
             var html = '<h2 class="slds-text-heading_medium" style="margin-bottom: 8px;">Permission Set Summary</h2>'
                 + '<div style="margin-bottom: 8px;">The users of: ' + scopeText(scope)
-                + (permissionSets.length ? '<br/>Selected permission set(s): ' + permissionSets.map(function(x) { return '<b>' + escapeHtml(x.Label) + '</b>'; }).join(', ') : '')
+                + (targets.length ? '<br/>Selected permission set(s) / group(s): ' + targets.map(function(x) { return '<b>' + escapeHtml(x.label) + '</b>'; }).join(', ') : '')
                 + '</div>'
-                + countsTable([['Users', users.length], ['Permission sets', columns.length], ['Assignments', assignments.length]]) + '<br/>';
+                + countsTable([['Users', users.length], ['Permission sets / groups', columns.length], ['Assignments', assignments.length]]) + '<br/>';
             if (users.length) {
                 html = html + '<table class="slds-table slds-table_cell-buffer slds-table_bordered"><thead><tr>'
                     + '<th>No</th><th>User Name</th><th>Username</th><th>Profile Name</th><th>Role Name</th><th>Active</th>';
@@ -856,10 +919,14 @@
         //  ************ Reversal ********************
         //  ******************************************
         // PermissionSetAssignment has no CreatedBy/CreatedDate: the assignments made by the current user today
-        // are taken from the setup audit trail ("Permission set <label>: assigned to user <name> (UserID: [<id>])")
-        // and matched with the assignments that still exist
+        // are taken from the setup audit trail and matched with the assignments that still exist:
+        //   Action PermSetAssign:      "Permission set <label>: assigned to user <name> (UserID: [<id>])"
+        //   Action PermSetGroupAssign: "Permission set group <label>: assigned to user <name> (UserID: [<id>])"
         var CURRENT_USER_ID = "{!$User.Id}";
-        var AUDIT_ASSIGN = /^Permission set (.*): assigned to user .* \(UserID: \[([a-zA-Z0-9]{15,18})\]\)$/;
+        var AUDIT_ASSIGN = {
+            PermSetAssign: /^Permission set (.*): assigned to user .* \(UserID: \[([a-zA-Z0-9]{15,18})\]\)$/,
+            PermSetGroupAssign: /^Permission set group (.*): assigned to user .* \(UserID: \[([a-zA-Z0-9]{15,18})\]\)$/
+        };
         // period of the list (picklist value -> SOQL date literal; '' = any time, as far as the audit trail goes back)
         var PERIODS = {
             'today': 'TODAY',
@@ -893,28 +960,34 @@
             try {
                 // assignments made by the current user in the selected period (the latest first)
                 var period = PERIODS[document.getElementById('reversalPeriod').value];
-                var audit = queryAllRecords("SELECT CreatedDate, Display FROM SetupAuditTrail WHERE Action = 'PermSetAssign'"
+                var audit = queryAllRecords("SELECT Action, CreatedDate, Display FROM SetupAuditTrail WHERE Action IN ('PermSetAssign', 'PermSetGroupAssign')"
                     + " AND CreatedById = '" + CURRENT_USER_ID + "'" + (period ? " AND CreatedDate = " + period : '')
                     + " ORDER BY CreatedDate DESC");
-                var assignedAt = {};  // user Id (15) + '|' + permission set label -> time of the latest assignment
+                // user Id (15) + '|' + ('ps' or 'group') + '|' + permission set / group label -> time of the latest assignment
+                var assignedAt = {};
                 var userIds = [], seenUser = {};
                 for (var i = 0; i < audit.length; i++) {
-                    var match = AUDIT_ASSIGN.exec(audit[i].Display || '');
+                    var pattern = AUDIT_ASSIGN[audit[i].Action];
+                    var match = pattern ? pattern.exec(audit[i].Display || '') : null;
                     if (!match) continue;
                     var userKey = match[2].substring(0, 15);
-                    var pairKey = userKey + '|' + match[1];
+                    var pairKey = userKey + '|' + (audit[i].Action === 'PermSetGroupAssign' ? 'group' : 'ps') + '|' + match[1];
                     if (!assignedAt[pairKey]) assignedAt[pairKey] = audit[i].CreatedDate;
                     if (!seenUser[userKey]) { seenUser[userKey] = true; userIds.push(userKey); }
                 }
 
-                // the assignments of these users that still exist
+                // the assignments of these users that still exist (a permission set group: by PermissionSetGroupId)
                 var assignments = queryByIds("SELECT Id, AssigneeId, Assignee.Name, Assignee.Profile.Name, Assignee.UserRole.Name,"
-                    + " PermissionSet.Name, PermissionSet.Label, PermissionSet.CreatedDate FROM PermissionSetAssignment WHERE AssigneeId IN ", userIds,
+                    + " PermissionSet.Name, PermissionSet.Label, PermissionSet.CreatedDate, PermissionSetGroupId,"
+                    + " PermissionSetGroup.DeveloperName, PermissionSetGroup.MasterLabel, PermissionSetGroup.CreatedDate"
+                    + " FROM PermissionSetAssignment WHERE AssigneeId IN ", userIds,
                     " AND PermissionSet.IsOwnedByProfile = false");
                 reversalRows = [];
                 for (var j = 0; j < assignments.length; j++) {
                     var a = assignments[j];
-                    var when = assignedAt[String(a.AssigneeId).substring(0, 15) + '|' + a.PermissionSet.Label];
+                    var group = a.PermissionSetGroupId ? a.PermissionSetGroup : null;
+                    var when = assignedAt[String(a.AssigneeId).substring(0, 15) + '|'
+                        + (group ? 'group|' + group.MasterLabel : 'ps|' + a.PermissionSet.Label)];
                     if (!when) continue;
                     reversalRows.push({
                         id: a.Id,
@@ -922,8 +995,9 @@
                         userName: a.Assignee ? a.Assignee.Name : '',
                         profile: a.Assignee && a.Assignee.Profile ? a.Assignee.Profile.Name : '',
                         role: a.Assignee && a.Assignee.UserRole ? a.Assignee.UserRole.Name : '',
-                        permissionSet: a.PermissionSet.Label + ' (' + a.PermissionSet.Name + ')',
-                        permissionSetCreated: a.PermissionSet.CreatedDate,
+                        permissionSet: group ? group.MasterLabel + ' (' + group.DeveloperName + ', group)'
+                            : a.PermissionSet.Label + ' (' + a.PermissionSet.Name + ')',
+                        permissionSetCreated: group ? group.CreatedDate : a.PermissionSet.CreatedDate,
                         assignedAt: when
                     });
                 }
@@ -946,14 +1020,14 @@
 
         function renderReversal() {
             if (!reversalRows.length) {
-                document.getElementById('reversalTable').innerHTML = 'No permission set assignments made by you ('
+                document.getElementById('reversalTable').innerHTML = 'No permission set / group assignments made by you ('
                     + escapeHtml(document.getElementById('reversalPeriod').value) + ').';
                 document.getElementById('reversalCount').innerHTML = '';
                 return;
             }
             var table = '<table class="slds-table slds-table_cell-buffer slds-table_bordered"><thead><tr>'
-                + '<th style="width: 40px;"></th><th>No</th><th>Permission Set Name</th><th>User Name</th><th>Profile Name</th>'
-                + '<th>Role Name</th><th>Permission Set Created Date</th><th>Assignment Created Date</th></tr></thead><tbody>';
+                + '<th style="width: 40px;"></th><th>No</th><th>Permission Set / Group Name</th><th>User Name</th><th>Profile Name</th>'
+                + '<th>Role Name</th><th>Permission Set / Group Created Date</th><th>Assignment Created Date</th></tr></thead><tbody>';
             for (var i = 0; i < reversalRows.length; i++) {
                 var r = reversalRows[i];
                 table = table + '<tr>'
@@ -1036,7 +1110,7 @@
 <body>
 
 <div class="slds-notify slds-notify_alert slds-theme_alert-texture slds-theme_info" role="alert" style="position:relative;">
-  <h2>ADD PERMISSION SET TO PUBLIC GROUP, PROFILES, ROLES OR USERS</h2>
+  <h2>ADD PERMISSION SET / PERMISSION SET GROUP TO PUBLIC GROUP, PROFILES, ROLES OR USERS</h2>
   <span style="position:absolute; right:8px; top:50%; transform:translateY(-50%);">
       <button class="slds-button slds-button_neutral" onclick="javascript:closePage();">Close</button>
   </span>
@@ -1102,6 +1176,15 @@
           </div>
           <div id="userPills"></div>
         </div>
+        <div class="slds-form-element" style="margin-top: 8px;">
+          <div class="slds-checkbox">
+            <input type="checkbox" id="openOppsCheck"/>
+            <label class="slds-checkbox__label" for="openOppsCheck">
+              <span class="slds-checkbox_faux"></span>
+              <span class="slds-form-element__label" style="font-weight: bold;">OR All active users with open opps</span>
+            </label>
+          </div>
+        </div>
    </td>
    <td>&nbsp;
    </td>
@@ -1116,6 +1199,16 @@
           </div>
           <div id="permissionSetPills"></div>
         </div>
+        <div class="slds-form-element" style="margin-top: 8px;">
+          <label class="slds-form-element__label" for="permissionSetGroupName" style="font-weight: bold;">Permission Set Group Name</label>
+          <div class="slds-form-element__control" id="permissionSetGroupBox" style="position: relative;">
+            <input type="text" id="permissionSetGroupName" class="slds-input" style="width: 400px;" placeholder="Type to search, tick to select"
+                   autocomplete="off" onfocus="showList('permissionSetGroup');" oninput="showList('permissionSetGroup');"
+                   onkeydown="if (event.key === 'Enter') addValue('permissionSetGroup'); else if (event.key === 'Escape') hideList('permissionSetGroup');"/>
+            <div id="permissionSetGroupDropdown" class="multiDropdown"></div>
+          </div>
+          <div id="permissionSetGroupPills"></div>
+        </div>
    </td>
    <td>&nbsp;
    </td>
@@ -1123,7 +1216,7 @@
         <div class="slds-form-element">
           <label class="slds-form-element__label">&nbsp;</label>
           <div class="slds-form-element__control" style="white-space: nowrap;">
-            <!-- shown only when a permission set is selected (updateButtons) -->
+            <!-- shown only when a permission set or a permission set group is selected (updateButtons) -->
             <span id="actionButtons" style="display: none; white-space: nowrap;">
               <button id="addPsButton" class="slds-button slds-button_brand" onclick="javascript:startAction('add');">Add Permission Set</button>
               <button id="deletePsButton" class="slds-button slds-button_destructive" onclick="javascript:startAction('delete');">Delete Permission Set</button>
@@ -1137,8 +1230,9 @@
 
 </div>
 <div class="slds-text-body_small" style="margin: 5px;">
-    Adds the permission sets to (or deletes them from) the users directly assigned to the public groups (nested groups and roles are not included)
-    OR the active users with the profiles OR the active users with the roles OR the selected users; nothing selected there: all active standard users.
+    Adds the permission sets and permission set groups to (or deletes them from) the users directly assigned to the public groups
+    (nested groups and roles are not included) OR the active users with the profiles OR the active users with the roles OR the selected users
+    OR (checkbox) the active users owning an open opportunity; nothing selected there: all active standard users.
     The users in scope are shown for confirmation first.
 </div>
 
@@ -1162,7 +1256,7 @@
        &nbsp;<span id="reversalCount" class="slds-text-body_regular"></span>
     </div>
     <div class="slds-text-body_small" style="margin: 5px;">
-        Permission set assignments you made in the selected period (from the setup audit trail, which keeps 180 days) that still exist.
+        Permission set and permission set group assignments you made in the selected period (from the setup audit trail, which keeps 180 days) that still exist.
     </div>
     <div id="reversalMessage" class="slds-text-body_regular" style="margin: 5px;"></div>
     <div id="reversalTable" style="margin: 5px;"></div>
@@ -1177,6 +1271,19 @@
         <div style="text-align: right; margin-top: 12px;">
             <button id="summaryDownloadButton" class="slds-button slds-button_neutral" onclick="javascript:downloadSummary();">Download</button>
             <button class="slds-button slds-button_brand" onclick="javascript:closeSummary();">Close</button>
+        </div>
+    </div>
+</div>
+
+<!-- ************ Popup message (what to select, errors): showPopup ************ -->
+<div id="popupModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 9500;"
+     onkeydown="if (event.key === 'Escape' || event.key === 'Enter') closePopup();">
+    <div style="background: #fff; color: #000; width: 480px; max-width: 90%; margin: 15vh auto 0; padding: 16px; border-radius: 8px;
+                box-shadow: 0 4px 20px rgba(0,0,0,0.3); box-sizing: border-box;">
+        <h2 id="popupTitle" class="slds-text-heading_medium" style="margin-bottom: 8px;">Information</h2>
+        <div id="popupBody" class="slds-text-body_regular" style="max-height: 50vh; overflow: auto; word-wrap: break-word;"></div>
+        <div style="text-align: right; margin-top: 12px;">
+            <button id="popupOkButton" class="slds-button slds-button_brand" onclick="javascript:closePopup();">OK</button>
         </div>
     </div>
 </div>
