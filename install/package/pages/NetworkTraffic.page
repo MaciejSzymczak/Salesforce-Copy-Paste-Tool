@@ -4,8 +4,8 @@
 
 
 <!--
-     Network Traffic: logins of the last 7 days per Application (LoginHistory), as a horizontal bar chart
-     OAuth Tokens button: OAuth tokens of all connected apps (OauthToken), newest 5000, sortable and filterable per column
+     Network Traffic: logins of the last N days (default 30, URL parameter ?days=N) per Application (LoginHistory), as a horizontal bar chart
+     OAuth Tokens button: OAuth tokens of all connected apps (OauthToken), 5000 most recently used, sortable and filterable per column
      Show SOQL (Graph) / Show SOQL (OAuth) buttons: the query in a popup, with Copy and Open in SOQL Explorer
 
      @author Maciej Szymczak, All rights reserved
@@ -34,9 +34,9 @@
     <script>
         sforce.connection.sessionId = "{!$Api.Session_ID}";
 
-        // number of days: URL parameter ?days=N, default 2
+        // number of days: URL parameter ?days=N, default 30
         var url = new URL(window.location.href);
-        var defaultDays = parseInt(url.searchParams.get("days"), 10) > 0 ? parseInt(url.searchParams.get("days"), 10) : 2;
+        var defaultDays = parseInt(url.searchParams.get("days"), 10) > 0 ? parseInt(url.searchParams.get("days"), 10) : 30;
         var detailsUrl = '';
         var chartRows = [];  // last result for the download: {app, users, count}
         var chartDays = 0;
@@ -225,7 +225,8 @@
 
         var TOKEN_LIMIT = 5000;
         var TOKEN_FIELDS = 'User.Name, User.Username, AppName, CreatedDate, LastUsedDate, UseCount, AppMenuItemId';
-        var TOKEN_SOQL = 'SELECT ' + TOKEN_FIELDS + ', LastModifiedDate FROM OauthToken ORDER BY LastModifiedDate DESC LIMIT ' + TOKEN_LIMIT;
+        // OauthToken has no LastModifiedDate; most recently used first, never used last
+        var TOKEN_SOQL = 'SELECT ' + TOKEN_FIELDS + ' FROM OauthToken ORDER BY LastUsedDate DESC NULLS LAST LIMIT ' + TOKEN_LIMIT;
 
         function chartQuery(days) {
             return 'SELECT\n    UserId,\n    LoginType,\n    Application,\n    SourceIp,\n    Status\nFROM LoginHistory\nWHERE LoginTime = last_n_days:' + days + '\nORDER BY LoginTime DESC';
@@ -236,38 +237,17 @@
             { label: 'Username',           type: 'text',   get: function(r) { return (r.User || {}).Username || ''; } },
             { label: 'App Name',           type: 'text',   get: function(r) { return r.AppName || ''; } },
             { label: 'Created Date',       type: 'date',   get: function(r) { return r.CreatedDate || ''; } },
-            { label: 'Last Modified Date', type: 'date',   get: function(r) { return r.LastModifiedDate || ''; } },
             { label: 'Last Used Date',     type: 'date',   get: function(r) { return r.LastUsedDate || ''; } },
             { label: 'Use Count',          type: 'number', get: function(r) { return r.UseCount || ''; } },
             { label: 'App Menu Item Id',   type: 'text',   get: function(r) { return r.AppMenuItemId || ''; } }
         ];
         var tokenRows = [];      // [{ raw: [...], text: [...] }] in the order of the query
-        var tokenSort = { col: -1, dir: 1 };  // -1 = query order (LastModifiedDate desc)
-        var tokenQueryNote = '';
+        var tokenSort = { col: -1, dir: 1 };  // -1 = query order (LastUsedDate desc)
 
         function showOAuthTokens() {
             try {
-                // LastModifiedDate desc as asked; fall back when the org rejects the field or the ORDER BY on OauthToken
-                var fields = TOKEN_FIELDS;
-                var attempts = [
-                    { soql: TOKEN_SOQL, note: 'newest Last Modified Date first' },
-                    { soql: 'SELECT ' + fields + ' FROM OauthToken ORDER BY CreatedDate DESC LIMIT ' + TOKEN_LIMIT, note: 'newest Created Date first (Last Modified Date is not available)' },
-                    { soql: 'SELECT ' + fields + ' FROM OauthToken LIMIT ' + TOKEN_LIMIT, note: 'unsorted (ORDER BY is not available)' }
-                ];
-                var result = null, lastErr = null;
-                for (var a = 0; a < attempts.length && !result; a++) {
-                    try {
-                        tokenSoqlText = attempts[a].soql;  // the one tried last is shown, also when it failed
-                        result = sforce.connection.query(attempts[a].soql);
-                        tokenQueryNote = attempts[a].note;
-                    } catch (e) {
-                        lastErr = e;
-                        var t = (e && e.faultcode ? e.faultcode + ' ' + e.faultstring : String(e));
-                        // API access errors: no point in trying the other queries
-                        if (t.indexOf('API_CURRENTLY_DISABLED') >= 0 || t.indexOf('API_DISABLED_FOR_ORG') >= 0) { throw e; }
-                    }
-                }
-                if (!result) { throw lastErr; }
+                tokenSoqlText = TOKEN_SOQL;
+                var result = sforce.connection.query(TOKEN_SOQL);
                 var records = [];
                 while (true) {
                     records = records.concat(result.getArray("records"));
@@ -396,7 +376,7 @@
             }
             document.getElementById('divSummary').innerHTML = tokenRows.length + ' OAuth tokens'
                 + (tokenRows.length >= TOKEN_LIMIT ? ' (limit of ' + TOKEN_LIMIT + ' reached)' : '')
-                + ', ' + escapeHtml(tokenQueryNote)
+                + ', most recently used first'
                 + (rows.length != tokenRows.length ? ', ' + rows.length + ' shown after filtering' : '')
                 + '. Click a heading to sort, type in the boxes to filter. Click Refresh to see the chart again.';
         }

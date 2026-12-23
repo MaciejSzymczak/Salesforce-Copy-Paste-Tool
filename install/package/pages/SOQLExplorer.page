@@ -11,6 +11,7 @@
      @version 2024.08  SetupAuditTrail, Create URL, flatView, Count
      @version 2026.07  Edit records, transpose, improved GUI, spiner, bugfixing
      @version 2026.11  Flat view: select cells like in Excel and copy them with Ctrl+C, Show nulls, SOQL syntax highlighting, Execute Apex
+     @version 2026.12  Show nulls selected by default, Show deleted records (queryAll)
 -->
 
 <!-- DECLARATIONS START -->
@@ -658,7 +659,7 @@
         }
 
         function generateURL(textareaId) {
-                var URL = '/apex/SOQLExplorer?header=Report&q='+encodeURIComponent(GetSelection(textareaId))+'&flatView='+(document.getElementById('flatView').checked?'true':'false')+'&showNulls='+(document.getElementById('showNulls').checked?'true':'false')+'&hideBoringCols='+(document.getElementById('hideBoringCols').checked?'true':'false');
+                var URL = '/apex/SOQLExplorer?header=Report&q='+encodeURIComponent(GetSelection(textareaId))+'&flatView='+(document.getElementById('flatView').checked?'true':'false')+'&showNulls='+(document.getElementById('showNulls').checked?'true':'false')+'&showDeleted='+(document.getElementById('showDeleted').checked?'true':'false')+'&hideBoringCols='+(document.getElementById('hideBoringCols').checked?'true':'false');
                 window.open(URL);
         }
 
@@ -1111,7 +1112,9 @@
                   myJsonString = JSON.stringify(await queryToolingApi(mySOQL));
                 } else {
                   var records=[];
-                  var result = sforce.connection.query(mySOQL);
+                  //queryAll also returns deleted (Recycle Bin) and archived records
+                  var showDeleted = document.getElementById('showDeleted').checked;
+                  var result = showDeleted ? sforce.connection.queryAll(mySOQL) : sforce.connection.query(mySOQL);
                   var queryMore = true;
                   while (queryMore) {
                       var recordsChunk = result.getArray("records");
@@ -1429,8 +1432,12 @@ Use this tool to visualise the json, for example this one:
                     <label for="toolingApi" title="Query via the Tooling API (e.g. ApexClass, ApexTrigger) instead of the standard API">Tooling API</label>
                 </span>
                 <span style="display:block;">
-                    <input type="checkbox" id="showNulls" name="showNulls" value="Yes" onclick="javascript:refreshResultView();"/>
+                    <input type="checkbox" id="showNulls" name="showNulls" value="Yes" checked="checked" onclick="javascript:refreshResultView();"/>
                     <label for="showNulls" title="When not selected, the columns that are NULL in every record are hidden">Show nulls</label>
+                </span>
+                <span style="display:block;">
+                    <input type="checkbox" id="showDeleted" name="showDeleted" value="Yes" checked="checked"/>
+                    <label for="showDeleted" title="When selected, the query also returns deleted records (in the Recycle Bin) and archived records - like ALL ROWS in Apex. Add IsDeleted to the SELECT to tell them apart. Not used with Tooling API.">Show deleted records</label>
                 </span>
                 <span style="display:block;">
                     <input type="checkbox" id="hideBoringCols" name="hideBoringCols" value="Yes" onclick="javascript:refreshResultView();"/>
@@ -1566,6 +1573,10 @@ Use this tool to visualise the json, for example this one:
     var showNulls = url.searchParams.get("showNulls");
     if (showNulls != null) {
         document.getElementById('showNulls').checked = (showNulls=='true');
+    }
+    var showDeleted = url.searchParams.get("showDeleted");
+    if (showDeleted != null) {
+        document.getElementById('showDeleted').checked = (showDeleted=='true');
     }
     var hideBoringCols = url.searchParams.get("hideBoringCols");
     if (hideBoringCols != null) {
