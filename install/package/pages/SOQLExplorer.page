@@ -11,7 +11,9 @@
      @version 2024.08  SetupAuditTrail, Create URL, flatView, Count
      @version 2026.07  Edit records, transpose, improved GUI, spiner, bugfixing
      @version 2026.11  Flat view: select cells like in Excel and copy them with Ctrl+C, Show nulls, SOQL syntax highlighting, Execute Apex
-     @version 2026.12  Show nulls selected by default, Show deleted records (queryAll)
+     @version 2026.12  Show nulls selected by default, Show deleted records (queryAll, not selected by default),
+                       button Execute Apex removed (Run executes Apex too), Explore object and Other actions in one column,
+                       Explore object: Buttons and Links (WebLink, with the button/link URL)
 -->
 
 <!-- DECLARATIONS START -->
@@ -1275,6 +1277,23 @@
         }
         
         
+        //custom buttons and links (WebLink) of the object, with their URL/JavaScript in column Url.
+        //the query is appended to the editor, selected and run, so the result can be downloaded like any other query.
+        //DisplayType: B = detail page button, L = detail page link, M = list button. LinkType: url, javascript, page, sControl, flow
+        function buttonsAndLinks () {
+            var objectName = document.getElementById('objectName').value.trim().replace(/'/g, '');
+            var soql = "select Id, MasterLabel, Name, DisplayType, LinkType, OpenType, Url, Description, NamespacePrefix, LastModifiedBy.Name, LastModifiedDate"
+                     + " from WebLink where PageOrSobjectType = '" + objectName + "' order by MasterLabel";
+            var textarea = document.getElementById('SOQLExp');
+            textarea.value = textarea.value.replace(/\s+$/, '') + '\n\n' + soql;
+            refreshSOQLHighlight();
+            textarea.focus();
+            textarea.setSelectionRange(textarea.value.length - soql.length, textarea.value.length);
+            textarea.scrollTop = textarea.scrollHeight;
+            syncSOQLHighlight();
+            RunClick('SOQLExp');
+        }
+
         function CommaSeparatedFields (creatableOnly, customFieldsOnly) {
             objectName=document.getElementById('objectName').value.trim();
             var res= getCommaSeparatedFields(objectName, creatableOnly, customFieldsOnly);    
@@ -1311,7 +1330,8 @@ function executeSelect() {
            case 5: CommaSeparatedFields(true,false); break;
            case 6: CommaSeparatedFields(false,true); break;
            case 7: recordTypeInfos(); break;
-           default: 
+           case 8: buttonsAndLinks(); break;
+           default:
                alert('Default case'); break;
         }
     document.getElementById('select').selectedIndex = 0;    
@@ -1408,7 +1428,6 @@ Use this tool to visualise the json, for example this one:
             <legend style="padding:0 4px; font-size:0.75rem;">Execute SOQL / Apex</legend>
             <span style="display:inline-flex; flex-direction:column; row-gap:2px; vertical-align:top;">
                 <button class="slds-button slds-button_brand" title="Run the selected SOQL query (anything else that is not JSON or a record Id is executed as Apex)" onclick="javascript:RunClick('SOQLExp');">Run</button>
-                <button class="slds-button slds-button_neutral" style="margin-left:0;" title="Execute the selected anonymous Apex code" onclick="javascript:ExecuteApexClick('SOQLExp');">Execute Apex</button>
             </span>
             <select id="moreActions" onchange="moreActions()">
              <option value="--more--">More</option>
@@ -1436,7 +1455,7 @@ Use this tool to visualise the json, for example this one:
                     <label for="showNulls" title="When not selected, the columns that are NULL in every record are hidden">Show nulls</label>
                 </span>
                 <span style="display:block;">
-                    <input type="checkbox" id="showDeleted" name="showDeleted" value="Yes" checked="checked"/>
+                    <input type="checkbox" id="showDeleted" name="showDeleted" value="Yes"/>
                     <label for="showDeleted" title="When selected, the query also returns deleted records (in the Recycle Bin) and archived records - like ALL ROWS in Apex. Add IsDeleted to the SELECT to tell them apart. Not used with Tooling API.">Show deleted records</label>
                 </span>
                 <span style="display:block;">
@@ -1445,7 +1464,9 @@ Use this tool to visualise the json, for example this one:
                 </span>
             </span>
         </fieldset>
-        <fieldset style="display:inline-block; vertical-align:top; border:1px solid #d8dde6; margin:0; padding:2px 8px;">
+        <!-- Explore object and Other actions: one column, to save space -->
+        <div style="display:flex; flex-direction:column; gap:4px;">
+        <fieldset style="display:block; border:1px solid #d8dde6; margin:0; padding:2px 8px;">
             <legend style="padding:0 4px; font-size:0.75rem;">Explore object</legend>
             <input type="text" id="objectName" value="Account"/>
             <button class="slds-button slds-button_neutral" onclick="javascript:showAllObjectsPicklist(this);">Show All Objects</button>
@@ -1458,9 +1479,10 @@ Use this tool to visualise the json, for example this one:
              <option value="Show SOQL(creatable only)">Show SOQL(creatable only)</option>
              <option value="Show SOQL(custom fields only)">Show SOQL(custom fields only)</option>
              <option value="Record types">Record Types</option>
+             <option value="Buttons and Links">Buttons and Links</option>
             </select>
         </fieldset>
-        <fieldset style="display:inline-block; vertical-align:top; border:1px solid #d8dde6; margin:0; padding:2px 8px;">
+        <fieldset style="display:block; border:1px solid #d8dde6; margin:0; padding:2px 8px;">
             <select id="otherActions" onchange="otherActions()">
              <option value="--other actions--">--other actions--</option>
              <option value="Show Ajax console">Show Ajax console</option>
@@ -1470,9 +1492,9 @@ Use this tool to visualise the json, for example this one:
             </select>
             &nbsp;
             <button class="slds-button slds-button_neutral" onclick="javascript:showAboutDialog();">About</button>
-            <br/>
             <button class="slds-button slds-button_neutral" onclick="javascript:showQuickGuideDialog();">Quick guide</button>
         </fieldset>
+        </div>
         <fieldset style="display:inline-block; vertical-align:top; border:1px solid #d8dde6; margin:0; padding:2px 8px;">
             <legend style="padding:0 4px; font-size:0.75rem;">Tools</legend>
             <div style="display:flex; flex-direction:row; column-gap:4pt; align-items:flex-start;">
@@ -1518,7 +1540,7 @@ Use this tool to visualise the json, for example this one:
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Support for nested queries with both hierarchical and flat views</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Library of ready-to-use SOQL examples</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Tooling API</span></li>
-            <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Execute anonymous Apex: select the code and click Run or Execute Apex (System.debug output and the debug log are shown)</span></li>
+            <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Execute anonymous Apex: select the code and click Run (System.debug output and the debug log are shown)</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Rapid report creation for ad hoc business analysis</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Edit and delete records. Permissions granted to user are respected</span></li>
             <li class="qgItem"><span class="qgBullet">&#10003;</span><span>Transpose query results for an easy single-record view</span></li>
